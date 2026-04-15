@@ -34,6 +34,7 @@ export function MusicPlayer() {
     playNext,
     playPrevious,
     setCurrentSong,
+    registerBehaviorSignal,
   } = useAppStore()
 
   const [isExpanded, setIsExpanded] = useState(false)
@@ -238,7 +239,10 @@ export function MusicPlayer() {
               {/* Volume & actions */}
               <div className="flex items-center justify-between">
                 <button
-                  onClick={() => toggleFavorite(currentSong.id)}
+                  onClick={() => {
+                    toggleFavorite(currentSong.id)
+                    registerBehaviorSignal('favorite')
+                  }}
                   className="rounded-full p-2 transition-colors hover:bg-secondary/50"
                 >
                   <Heart
@@ -301,7 +305,10 @@ export function MusicPlayer() {
               {/* Controls */}
               <div className="flex items-center gap-2">
                 <button
-                  onClick={() => toggleFavorite(currentSong.id)}
+                  onClick={() => {
+                    toggleFavorite(currentSong.id)
+                    registerBehaviorSignal('favorite')
+                  }}
                   className="rounded-full p-2 transition-colors hover:bg-secondary/50"
                 >
                   <Heart

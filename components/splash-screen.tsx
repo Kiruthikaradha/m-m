@@ -26,9 +26,9 @@ export function SplashScreen({ onComplete }: SplashScreenProps) {
             key={i}
             className="absolute h-1 w-1 rounded-full bg-primary/50"
             initial={{
-              x: Math.random() * (typeof window !== 'undefined' ? window.innerWidth : 1000),
-              y: Math.random() * (typeof window !== 'undefined' ? window.innerHeight : 1000),
-              scale: Math.random() * 0.5 + 0.5,
+              x: `${(i * 17) % 100}%`,
+              y: `${(i * 29) % 100}%`,
+              scale: 0.5 + (i % 5) * 0.1,
             }}
             animate={{
               y: [null, -100, 100, -50],
@@ -36,9 +36,9 @@ export function SplashScreen({ onComplete }: SplashScreenProps) {
               opacity: [0.3, 0.8, 0.3],
             }}
             transition={{
-              duration: 4 + Math.random() * 4,
+              duration: 4 + (i % 5) * 0.8,
               repeat: Infinity,
-              delay: Math.random() * 2,
+              delay: (i % 8) * 0.2,
             }}
           />
         ))}

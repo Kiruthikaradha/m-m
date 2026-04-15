@@ -1,6 +1,6 @@
 'use client'
 
-import { useEffect, useState } from 'react'
+import { useState } from 'react'
 import { AnimatePresence } from 'framer-motion'
 import { useSession } from 'next-auth/react'
 import { SplashScreen } from '@/components/splash-screen'
@@ -23,43 +23,15 @@ export default function Home() {
     hasCompletedOnboarding, 
     selectedLanguage,
     setOnboardingComplete,
-    detectedEmotion,
   } = useAppStore()
   
   const [currentStep, setCurrentStep] = useState<AppStep>('splash')
   const [showSettings, setShowSettings] = useState(false)
-  const [isSpotifyMode, setIsSpotifyMode] = useState(false)
-
-  // Check if user has Spotify session
-  useEffect(() => {
-    if (status === 'authenticated' && session?.accessToken) {
-      setIsSpotifyMode(true)
-    }
-  }, [session, status])
-
-  // Determine initial step after splash
-  useEffect(() => {
-    if (currentStep === 'splash') return
-
-    // Skip auth check if loading
-    if (status === 'loading') return
-
-    const isAuthenticated = status === 'authenticated' || hasCompletedOnboarding
-
-    if (!isAuthenticated && currentStep === 'auth') {
-      // Stay on auth
-      return
-    }
-
-    if (hasCompletedOnboarding && selectedLanguage && currentStep !== 'settings') {
-      if (currentStep !== 'dashboard') {
-        setCurrentStep('dashboard')
-      }
-    }
-  }, [hasCompletedOnboarding, selectedLanguage, detectedEmotion, currentStep, status])
+  const hasSpotifyAccess = status === 'authenticated' && !!session?.accessToken && !session?.error
+  const isSpotifyMode = hasSpotifyAccess
 
   const handleSplashComplete = () => {
-    if (status === 'authenticated') {
+    if (hasSpotifyAccess) {
       if (hasCompletedOnboarding && selectedLanguage) {
         setCurrentStep('dashboard')
       } else {
@@ -71,11 +43,6 @@ export default function Home() {
   }
 
   const handleAuthComplete = () => {
-    // Check if user is now authenticated with Spotify
-    if (status === 'authenticated') {
-      setIsSpotifyMode(true)
-    }
-    
     if (hasCompletedOnboarding && selectedLanguage) {
       setCurrentStep('dashboard')
     } else {

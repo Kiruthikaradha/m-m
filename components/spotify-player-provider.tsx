@@ -13,9 +13,45 @@ import {
   type SpotifyTrack,
 } from '@/lib/spotify'
 
+interface WebPlaybackTrack {
+  id: string
+  name: string
+  uri: string
+  artists: { name: string }[]
+  album: {
+    name: string
+    images: { url: string; width: number; height: number }[]
+  }
+}
+
+interface WebPlaybackState {
+  paused: boolean
+  position: number
+  duration: number
+  track_window?: {
+    current_track?: WebPlaybackTrack
+  }
+}
+
+interface SpotifyPlayerInstance {
+  addListener: (event: string, callback: (payload: { message?: string; device_id?: string } | WebPlaybackState | null) => void) => void
+  removeListener: (event: string) => void
+  connect: () => Promise<boolean>
+  disconnect: () => void
+  setVolume: (volume: number) => Promise<void>
+}
+
+interface SpotifyWebPlaybackNamespace {
+  Player: new (options: {
+    name: string
+    getOAuthToken: (cb: (token: string) => void) => void
+    volume: number
+  }) => SpotifyPlayerInstance
+}
+
 declare global {
   interface Window {
-    Spotify: any
+    Spotify: SpotifyWebPlaybackNamespace
     onSpotifyWebPlaybackSDKReady: () => void
   }
 }
@@ -59,7 +95,7 @@ interface SpotifyPlayerProviderProps {
 
 export function SpotifyPlayerProvider({ children }: SpotifyPlayerProviderProps) {
   const { data: session } = useSession()
-  const playerRef = useRef<any>(null)
+  const playerRef = useRef<SpotifyPlayerInstance | null>(null)
   const [state, setState] = useState<SpotifyPlayerState>({
     isReady: false,
     isPlaying: false,
@@ -77,7 +113,19 @@ export function SpotifyPlayerProvider({ children }: SpotifyPlayerProviderProps) 
 
   // Initialize Spotify Web Playback SDK
   useEffect(() => {
-    if (!session?.accessToken) return
+    if (!session?.accessToken) {
+      setState((prev) => ({
+        ...prev,
+        isReady: false,
+        isPlaying: false,
+        isPaused: true,
+        currentTrack: null,
+        deviceId: null,
+        error: null,
+        isPremium: true,
+      }))
+      return
+    }
 
     const script = document.createElement('script')
     script.src = 'https://sdk.scdn.co/spotify-player.js'
@@ -118,7 +166,7 @@ export function SpotifyPlayerProvider({ children }: SpotifyPlayerProviderProps) 
       })
 
       // Playback status updates
-      player.addListener('player_state_changed', (state: any) => {
+      player.addListener('player_state_changed', (state: WebPlaybackState | null) => {
         if (!state) return
 
         const track = state.track_window?.current_track
@@ -153,7 +201,12 @@ export function SpotifyPlayerProvider({ children }: SpotifyPlayerProviderProps) 
 
         // Transfer playback to this device
         if (session.accessToken) {
-          transferPlayback(session.accessToken, device_id)
+          transferPlayback(session.accessToken, device_id).catch(() => {
+            setState((prev) => ({
+              ...prev,
+              error: 'Player ready, but transfer failed. Start playback from Spotify once.',
+            }))
+          })
         }
       })
 
@@ -163,7 +216,15 @@ export function SpotifyPlayerProvider({ children }: SpotifyPlayerProviderProps) 
         setState((prev) => ({ ...prev, isReady: false }))
       })
 
-      player.connect()
+      player.connect().then((connected) => {
+        if (!connected) {
+          setState((prev) => ({
+            ...prev,
+            isReady: false,
+            error: 'Unable to connect Spotify player. You can still browse tracks.',
+          }))
+        }
+      })
     }
 
     return () => {
@@ -202,9 +263,13 @@ export function SpotifyPlayerProvider({ children }: SpotifyPlayerProviderProps) 
   const playTrack = useCallback(
     async (uri: string) => {
       if (!session?.accessToken || !state.deviceId) return
-      await play(session.accessToken, state.deviceId, [uri])
+      try {
+        await play(session.accessToken, state.deviceId, [uri])
+      } catch {
+        setState((prev) => ({ ...prev, error: 'Unable to start playback on Spotify device.' }))
+      }
     },
-    [session?.accessToken, state.deviceId]
+    [session, state.deviceId]
   )
 
   const playTracks = useCallback(
@@ -212,49 +277,73 @@ export function SpotifyPlayerProvider({ children }: SpotifyPlayerProviderProps) 
       if (!session?.accessToken || !state.deviceId) return
       // Reorder URIs so the desired track is first
       const reorderedUris = [...uris.slice(startIndex), ...uris.slice(0, startIndex)]
-      await play(session.accessToken, state.deviceId, reorderedUris)
+      try {
+        await play(session.accessToken, state.deviceId, reorderedUris)
+      } catch {
+        setState((prev) => ({ ...prev, error: 'Playback failed. Ensure an active Spotify device exists.' }))
+      }
     },
-    [session?.accessToken, state.deviceId]
+    [session, state.deviceId]
   )
 
   const togglePlay = useCallback(async () => {
     if (!session?.accessToken || !state.deviceId) return
-    if (state.isPaused) {
-      await play(session.accessToken, state.deviceId)
-    } else {
-      await pause(session.accessToken, state.deviceId)
+    try {
+      if (state.isPaused) {
+        await play(session.accessToken, state.deviceId)
+      } else {
+        await pause(session.accessToken, state.deviceId)
+      }
+    } catch {
+      setState((prev) => ({ ...prev, error: 'Failed to toggle Spotify playback.' }))
     }
-  }, [session?.accessToken, state.deviceId, state.isPaused])
+  }, [session, state.deviceId, state.isPaused])
 
   const nextTrack = useCallback(async () => {
     if (!session?.accessToken || !state.deviceId) return
-    await skipToNext(session.accessToken, state.deviceId)
-  }, [session?.accessToken, state.deviceId])
+    try {
+      await skipToNext(session.accessToken, state.deviceId)
+    } catch {
+      setState((prev) => ({ ...prev, error: 'Failed to skip to next track.' }))
+    }
+  }, [session, state.deviceId])
 
   const previousTrack = useCallback(async () => {
     if (!session?.accessToken || !state.deviceId) return
-    await skipToPrevious(session.accessToken, state.deviceId)
-  }, [session?.accessToken, state.deviceId])
+    try {
+      await skipToPrevious(session.accessToken, state.deviceId)
+    } catch {
+      setState((prev) => ({ ...prev, error: 'Failed to go to previous track.' }))
+    }
+  }, [session, state.deviceId])
 
   const seekTo = useCallback(
     async (positionMs: number) => {
       if (!session?.accessToken || !state.deviceId) return
-      await seek(session.accessToken, positionMs, state.deviceId)
-      setState((prev) => ({ ...prev, position: positionMs }))
+      try {
+        await seek(session.accessToken, positionMs, state.deviceId)
+        setState((prev) => ({ ...prev, position: positionMs }))
+      } catch {
+        setState((prev) => ({ ...prev, error: 'Seek operation failed.' }))
+      }
     },
-    [session?.accessToken, state.deviceId]
+    [session, state.deviceId]
   )
 
   const setVolume = useCallback(
     async (volume: number) => {
       if (!session?.accessToken || !state.deviceId) return
-      await setSpotifyVolume(session.accessToken, volume * 100, state.deviceId)
-      setState((prev) => ({ ...prev, volume }))
-      if (playerRef.current) {
-        playerRef.current.setVolume(volume)
+      try {
+        await setSpotifyVolume(session.accessToken, volume * 100, state.deviceId)
+        setState((prev) => ({ ...prev, volume }))
+        if (playerRef.current) {
+          playerRef.current.setVolume(volume)
+        }
+      } catch {
+        setState((prev) => ({ ...prev, error: 'Unable to set volume.' }))
       }
     },
-    [session?.accessToken, state.deviceId]
+    [session, state.deviceId]
   )
 
   return (

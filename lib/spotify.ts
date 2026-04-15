@@ -1,5 +1,3 @@
-const SPOTIFY_API_BASE = 'https://api.spotify.com/v1'
-
 export interface SpotifyTrack {
   id: string
   name: string
@@ -29,6 +27,20 @@ export interface SpotifySearchResult {
   tracks: {
     items: SpotifyTrack[]
     total: number
+  }
+}
+
+export class SpotifyClientError extends Error {
+  status: number
+  retryAfter?: number
+  reason?: string
+
+  constructor(message: string, status = 500, retryAfter?: number, reason?: string) {
+    super(message)
+    this.name = 'SpotifyClientError'
+    this.status = status
+    this.retryAfter = retryAfter
+    this.reason = reason
   }
 }
 
@@ -80,30 +92,40 @@ export const languageSearchTerms: Record<string, string> = {
   hindi: 'hindi bollywood',
 }
 
+async function callInternalSpotifyApi<T>(path: string, init?: RequestInit): Promise<T> {
+  const response = await fetch(path, init)
+  const text = await response.text()
+  const json = text ? (JSON.parse(text) as Record<string, unknown>) : {}
+
+  if (!response.ok) {
+    throw new SpotifyClientError(
+      String(json.error || 'Spotify API request failed'),
+      response.status,
+      typeof json.retryAfter === 'number' ? json.retryAfter : undefined,
+      typeof json.reason === 'string' ? json.reason : undefined
+    )
+  }
+
+  return json as T
+}
+
 export async function searchTracks(
-  accessToken: string,
+  _accessToken: string,
   query: string,
   limit = 20
 ): Promise<SpotifyTrack[]> {
-  const response = await fetch(
-    `${SPOTIFY_API_BASE}/search?q=${encodeURIComponent(query)}&type=track&limit=${limit}`,
-    {
-      headers: {
-        Authorization: `Bearer ${accessToken}`,
-      },
-    }
+  const params = new URLSearchParams({
+    q: query,
+    limit: String(limit),
+  })
+  const data = await callInternalSpotifyApi<{ items: SpotifyTrack[] }>(
+    `/api/spotify/search?${params.toString()}`
   )
-
-  if (!response.ok) {
-    throw new Error('Failed to search tracks')
-  }
-
-  const data: SpotifySearchResult = await response.json()
-  return data.tracks.items
+  return data.items
 }
 
 export async function getRecommendations(
-  accessToken: string,
+  _accessToken: string,
   mood: string,
   language: string,
   limit = 20
@@ -133,25 +155,20 @@ export async function getRecommendations(
     params.set('max_tempo', moodParams.tempo[1].toString())
   }
 
-  const response = await fetch(`${SPOTIFY_API_BASE}/recommendations?${params.toString()}`, {
-    headers: {
-      Authorization: `Bearer ${accessToken}`,
-    },
-  })
-
-  if (!response.ok) {
-    // Fallback to search if recommendations fail
+  try {
+    const data = await callInternalSpotifyApi<{ items: SpotifyTrack[] }>(
+      `/api/spotify/recommendations?${params.toString()}`
+    )
+    return data.items
+  } catch {
     const searchTerm = languageSearchTerms[language] || ''
     const moodSearchTerm = mood === 'happy' ? 'upbeat' : mood === 'sad' ? 'sad' : mood
-    return searchTracks(accessToken, `${searchTerm} ${moodSearchTerm}`, limit)
+    return searchTracks('', `${searchTerm} ${moodSearchTerm}`, limit)
   }
-
-  const data = await response.json()
-  return data.tracks
 }
 
 export async function searchByMoodAndLanguage(
-  accessToken: string,
+  _accessToken: string,
   mood: string,
   language: string,
   limit = 30
@@ -168,172 +185,107 @@ export async function searchByMoodAndLanguage(
   const moodTerm = moodTerms[mood] || 'popular'
   const query = `${langTerm} ${moodTerm}`.trim()
 
-  return searchTracks(accessToken, query, limit)
+  return searchTracks('', query, limit)
 }
 
 export async function getUserTopTracks(
-  accessToken: string,
+  _accessToken: string,
   limit = 20
 ): Promise<SpotifyTrack[]> {
-  const response = await fetch(
-    `${SPOTIFY_API_BASE}/me/top/tracks?limit=${limit}&time_range=short_term`,
-    {
-      headers: {
-        Authorization: `Bearer ${accessToken}`,
-      },
-    }
+  const data = await callInternalSpotifyApi<{ items: SpotifyTrack[] }>(
+    `/api/spotify/recent?limit=${limit}&top=true`
   )
-
-  if (!response.ok) {
-    return []
-  }
-
-  const data = await response.json()
   return data.items
 }
 
 export async function getRecentlyPlayed(
-  accessToken: string,
+  _accessToken: string,
   limit = 20
 ): Promise<SpotifyTrack[]> {
-  const response = await fetch(
-    `${SPOTIFY_API_BASE}/me/player/recently-played?limit=${limit}`,
-    {
-      headers: {
-        Authorization: `Bearer ${accessToken}`,
-      },
-    }
+  const data = await callInternalSpotifyApi<{ items: SpotifyTrack[] }>(
+    `/api/spotify/recent?limit=${limit}`
   )
-
-  if (!response.ok) {
-    return []
-  }
-
-  const data = await response.json()
-  return data.items.map((item: any) => item.track)
+  return data.items
 }
 
-export async function getCurrentPlayback(accessToken: string) {
-  const response = await fetch(`${SPOTIFY_API_BASE}/me/player`, {
-    headers: {
-      Authorization: `Bearer ${accessToken}`,
-    },
-  })
-
-  if (!response.ok || response.status === 204) {
+export async function getCurrentPlayback(_accessToken: string) {
+  void _accessToken
+  try {
+    const data = await callInternalSpotifyApi<{ state: unknown }>('/api/spotify/playback', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action: 'state' }),
+    })
+    return data.state
+  } catch {
     return null
   }
-
-  return response.json()
 }
 
 export async function play(
-  accessToken: string,
+  _accessToken: string,
   deviceId: string,
   uris?: string[],
   positionMs?: number
 ) {
-  const body: any = {}
-  if (uris) body.uris = uris
-  if (positionMs !== undefined) body.position_ms = positionMs
-
-  const response = await fetch(
-    `${SPOTIFY_API_BASE}/me/player/play?device_id=${deviceId}`,
-    {
-      method: 'PUT',
-      headers: {
-        Authorization: `Bearer ${accessToken}`,
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify(body),
-    }
-  )
-
-  return response.ok
-}
-
-export async function pause(accessToken: string, deviceId: string) {
-  const response = await fetch(
-    `${SPOTIFY_API_BASE}/me/player/pause?device_id=${deviceId}`,
-    {
-      method: 'PUT',
-      headers: {
-        Authorization: `Bearer ${accessToken}`,
-      },
-    }
-  )
-
-  return response.ok
-}
-
-export async function skipToNext(accessToken: string, deviceId: string) {
-  const response = await fetch(
-    `${SPOTIFY_API_BASE}/me/player/next?device_id=${deviceId}`,
-    {
-      method: 'POST',
-      headers: {
-        Authorization: `Bearer ${accessToken}`,
-      },
-    }
-  )
-
-  return response.ok
-}
-
-export async function skipToPrevious(accessToken: string, deviceId: string) {
-  const response = await fetch(
-    `${SPOTIFY_API_BASE}/me/player/previous?device_id=${deviceId}`,
-    {
-      method: 'POST',
-      headers: {
-        Authorization: `Bearer ${accessToken}`,
-      },
-    }
-  )
-
-  return response.ok
-}
-
-export async function setVolume(accessToken: string, volumePercent: number, deviceId: string) {
-  const response = await fetch(
-    `${SPOTIFY_API_BASE}/me/player/volume?volume_percent=${Math.round(volumePercent)}&device_id=${deviceId}`,
-    {
-      method: 'PUT',
-      headers: {
-        Authorization: `Bearer ${accessToken}`,
-      },
-    }
-  )
-
-  return response.ok
-}
-
-export async function seek(accessToken: string, positionMs: number, deviceId: string) {
-  const response = await fetch(
-    `${SPOTIFY_API_BASE}/me/player/seek?position_ms=${positionMs}&device_id=${deviceId}`,
-    {
-      method: 'PUT',
-      headers: {
-        Authorization: `Bearer ${accessToken}`,
-      },
-    }
-  )
-
-  return response.ok
-}
-
-export async function transferPlayback(accessToken: string, deviceId: string) {
-  const response = await fetch(`${SPOTIFY_API_BASE}/me/player`, {
-    method: 'PUT',
-    headers: {
-      Authorization: `Bearer ${accessToken}`,
-      'Content-Type': 'application/json',
-    },
-    body: JSON.stringify({
-      device_ids: [deviceId],
-      play: false,
-    }),
+  await callInternalSpotifyApi<{ ok: boolean }>('/api/spotify/playback', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ action: 'play', deviceId, uris, positionMs }),
   })
+  return true
+}
 
-  return response.ok
+export async function pause(_accessToken: string, deviceId: string) {
+  await callInternalSpotifyApi<{ ok: boolean }>('/api/spotify/playback', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ action: 'pause', deviceId }),
+  })
+  return true
+}
+
+export async function skipToNext(_accessToken: string, deviceId: string) {
+  await callInternalSpotifyApi<{ ok: boolean }>('/api/spotify/playback', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ action: 'next', deviceId }),
+  })
+  return true
+}
+
+export async function skipToPrevious(_accessToken: string, deviceId: string) {
+  await callInternalSpotifyApi<{ ok: boolean }>('/api/spotify/playback', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ action: 'previous', deviceId }),
+  })
+  return true
+}
+
+export async function setVolume(_accessToken: string, volumePercent: number, deviceId: string) {
+  await callInternalSpotifyApi<{ ok: boolean }>('/api/spotify/playback', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ action: 'volume', deviceId, volumePercent }),
+  })
+  return true
+}
+
+export async function seek(_accessToken: string, positionMs: number, deviceId: string) {
+  await callInternalSpotifyApi<{ ok: boolean }>('/api/spotify/playback', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ action: 'seek', deviceId, positionMs }),
+  })
+  return true
+}
+
+export async function transferPlayback(_accessToken: string, deviceId: string) {
+  await callInternalSpotifyApi<{ ok: boolean }>('/api/spotify/playback', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ action: 'transfer', deviceId }),
+  })
+  return true
 }

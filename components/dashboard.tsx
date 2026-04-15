@@ -1,6 +1,6 @@
 'use client'
 
-import { useEffect, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { motion, AnimatePresence } from 'framer-motion'
 import {
   Search,
@@ -8,7 +8,6 @@ import {
   Heart,
   Clock,
   Settings,
-  LogOut,
   ChevronRight,
   Play,
   Music2,
@@ -39,31 +38,31 @@ const moodGradients = {
 
 export function Dashboard({ onOpenSettings }: DashboardProps) {
   const {
-    user,
     currentMood,
     selectedLanguage,
     setCurrentSong,
     setPlaylist,
     favorites,
     recentlyPlayed,
-    logout,
+    registerBehaviorSignal,
+    registerMoodHint,
   } = useAppStore()
 
   const [activeTab, setActiveTab] = useState<'home' | 'favorites' | 'recent'>('home')
   const [searchQuery, setSearchQuery] = useState('')
-  const [playlist, setLocalPlaylist] = useState<Song[]>([])
+
+  const playlist = useMemo<Song[]>(() => {
+    if (selectedLanguage && currentMood) {
+      return getPlaylistByMoodAndLanguage(currentMood, selectedLanguage)
+    } else if (selectedLanguage) {
+      return getAllSongsByLanguage(selectedLanguage)
+    }
+    return []
+  }, [selectedLanguage, currentMood])
 
   useEffect(() => {
-    if (selectedLanguage && currentMood) {
-      const songs = getPlaylistByMoodAndLanguage(currentMood, selectedLanguage)
-      setLocalPlaylist(songs)
-      setPlaylist(songs)
-    } else if (selectedLanguage) {
-      const songs = getAllSongsByLanguage(selectedLanguage)
-      setLocalPlaylist(songs)
-      setPlaylist(songs)
-    }
-  }, [selectedLanguage, currentMood, setPlaylist])
+    setPlaylist(playlist)
+  }, [playlist, setPlaylist])
 
   const filteredPlaylist = searchQuery
     ? playlist.filter(
@@ -82,6 +81,8 @@ export function Dashboard({ onOpenSettings }: DashboardProps) {
 
   const handlePlaySong = (song: Song) => {
     setCurrentSong(song)
+    registerBehaviorSignal('play')
+    registerMoodHint(song.mood)
   }
 
   const gradient = currentMood ? moodGradients[currentMood] : moodGradients.mixed

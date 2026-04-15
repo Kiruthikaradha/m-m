@@ -46,6 +46,8 @@ export function SpotifyDashboard({ onOpenSettings }: SpotifyDashboardProps) {
     currentMood,
     selectedLanguage,
     favorites,
+    registerBehaviorSignal,
+    registerMoodHint,
   } = useAppStore()
 
   const { playTracks, isReady } = useSpotifyPlayer()
@@ -56,12 +58,18 @@ export function SpotifyDashboard({ onOpenSettings }: SpotifyDashboardProps) {
   const [recentTracks, setRecentTracks] = useState<SpotifyTrack[]>([])
   const [isLoading, setIsLoading] = useState(true)
   const [isSearching, setIsSearching] = useState(false)
+  const [loadError, setLoadError] = useState<string | null>(null)
 
   // Fetch mood-based playlist
   const fetchMoodPlaylist = useCallback(async () => {
-    if (!session?.accessToken || !selectedLanguage || !currentMood) return
+    if (!session?.accessToken || !selectedLanguage || !currentMood) {
+      setTracks([])
+      setIsLoading(false)
+      return
+    }
 
     setIsLoading(true)
+    setLoadError(null)
     try {
       const results = await searchByMoodAndLanguage(
         session.accessToken,
@@ -69,13 +77,30 @@ export function SpotifyDashboard({ onOpenSettings }: SpotifyDashboardProps) {
         selectedLanguage,
         30
       )
-      setTracks(results)
+      if (results.length > 0) {
+        setTracks(results)
+        registerMoodHint(currentMood)
+        return
+      }
+
+      const fallbackResults = await getUserTopTracks(session.accessToken, 30)
+      setTracks(fallbackResults)
+      if (fallbackResults.length === 0) {
+        setLoadError('No Spotify tracks found for this mood yet. Try search or refresh.')
+      }
     } catch (error) {
       console.error('[v0] Failed to fetch mood playlist:', error)
+      const fallbackResults = await getUserTopTracks(session.accessToken, 30)
+      setTracks(fallbackResults)
+      setLoadError(
+        fallbackResults.length > 0
+          ? 'Mood playlist failed, showing your top tracks instead.'
+          : 'Unable to load Spotify tracks right now. Try again in a moment.'
+      )
     } finally {
       setIsLoading(false)
     }
-  }, [session?.accessToken, selectedLanguage, currentMood])
+  }, [session?.accessToken, selectedLanguage, currentMood, registerMoodHint])
 
   // Fetch recent tracks
   const fetchRecentTracks = useCallback(async () => {
@@ -100,6 +125,7 @@ export function SpotifyDashboard({ onOpenSettings }: SpotifyDashboardProps) {
     if (!session?.accessToken || !searchQuery.trim()) return
 
     setIsSearching(true)
+    setLoadError(null)
     try {
       const langTerm = selectedLanguage ? languageNames[selectedLanguage] : ''
       const results = await searchTracks(
@@ -108,12 +134,14 @@ export function SpotifyDashboard({ onOpenSettings }: SpotifyDashboardProps) {
         30
       )
       setTracks(results)
+      registerBehaviorSignal('search')
     } catch (error) {
       console.error('[v0] Search failed:', error)
+      setLoadError('Search failed. Please try a different query.')
     } finally {
       setIsSearching(false)
     }
-  }, [session?.accessToken, searchQuery, selectedLanguage])
+  }, [session?.accessToken, searchQuery, selectedLanguage, registerBehaviorSignal])
 
   // Debounced search
   useEffect(() => {
@@ -129,6 +157,10 @@ export function SpotifyDashboard({ onOpenSettings }: SpotifyDashboardProps) {
   const handlePlayTrack = async (track: SpotifyTrack, index: number) => {
     const uris = tracks.map((t) => t.uri)
     await playTracks(uris, index)
+    registerBehaviorSignal('play')
+    if (currentMood) {
+      registerMoodHint(currentMood)
+    }
   }
 
   const displayedTracks =
@@ -262,6 +294,11 @@ export function SpotifyDashboard({ onOpenSettings }: SpotifyDashboardProps) {
             </Button>
           ))}
         </div>
+        {loadError && (
+          <div className="mb-4 rounded-xl border border-amber-500/30 bg-amber-500/10 px-4 py-3 text-sm text-amber-700 dark:text-amber-300">
+            {loadError}
+          </div>
+        )}
 
         {/* Loading state */}
         {isLoading ? (

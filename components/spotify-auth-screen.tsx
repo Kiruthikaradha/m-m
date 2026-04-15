@@ -13,6 +13,7 @@ interface SpotifyAuthScreenProps {
 export function SpotifyAuthScreen({ onComplete }: SpotifyAuthScreenProps) {
   const [isLoading, setIsLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const isSpotifyConfigured = Boolean(process.env.NEXT_PUBLIC_SPOTIFY_CLIENT_ID)
 
   const handleSpotifyLogin = async () => {
     setIsLoading(true)
@@ -29,8 +30,11 @@ export function SpotifyAuthScreen({ onComplete }: SpotifyAuthScreenProps) {
         setIsLoading(false)
       } else if (result?.ok) {
         onComplete()
+      } else {
+        setError('Spotify login is currently unavailable. Continue in demo mode.')
+        setIsLoading(false)
       }
-    } catch (err) {
+    } catch {
       setError('An unexpected error occurred. Please try again.')
       setIsLoading(false)
     }
@@ -52,21 +56,21 @@ export function SpotifyAuthScreen({ onComplete }: SpotifyAuthScreenProps) {
           <motion.div
             key={i}
             className="absolute h-32 w-32 rounded-full bg-[#1DB954]/10 blur-3xl"
-            initial={{ x: Math.random() * 100 - 50 + '%', y: Math.random() * 100 + '%' }}
+            initial={{ x: `${(i * 27) % 100 - 50}%`, y: `${(i * 19) % 100}%` }}
             animate={{
               x: [
-                Math.random() * 100 - 50 + '%',
-                Math.random() * 100 - 50 + '%',
-                Math.random() * 100 - 50 + '%',
+                `${(i * 27) % 100 - 50}%`,
+                `${((i + 1) * 37) % 100 - 50}%`,
+                `${((i + 2) * 17) % 100 - 50}%`,
               ],
               y: [
-                Math.random() * 100 + '%',
-                Math.random() * 100 + '%',
-                Math.random() * 100 + '%',
+                `${(i * 19) % 100}%`,
+                `${((i + 3) * 13) % 100}%`,
+                `${((i + 4) * 23) % 100}%`,
               ],
             }}
             transition={{
-              duration: 20 + Math.random() * 10,
+              duration: 20 + i * 2,
               repeat: Infinity,
               ease: 'easeInOut',
             }}
@@ -166,7 +170,7 @@ export function SpotifyAuthScreen({ onComplete }: SpotifyAuthScreenProps) {
         >
           <Button
             onClick={handleSpotifyLogin}
-            disabled={isLoading}
+            disabled={isLoading || !isSpotifyConfigured}
             className="h-14 w-full gap-3 rounded-2xl bg-[#1DB954] text-lg font-semibold text-white hover:bg-[#1ed760]"
           >
             {isLoading ? (
@@ -184,6 +188,11 @@ export function SpotifyAuthScreen({ onComplete }: SpotifyAuthScreenProps) {
               </>
             )}
           </Button>
+          {!isSpotifyConfigured && (
+            <p className="text-center text-xs text-muted-foreground">
+              Spotify credentials are not configured. Demo mode is available.
+            </p>
+          )}
 
           <Button
             variant="ghost"

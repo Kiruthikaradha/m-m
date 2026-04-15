@@ -1,4 +1,5 @@
 import NextAuth, { type NextAuthOptions } from 'next-auth'
+import type { JWT } from 'next-auth/jwt'
 import SpotifyProvider from 'next-auth/providers/spotify'
 
 const scopes = [
@@ -15,26 +16,37 @@ const scopes = [
   'user-read-recently-played',
 ].join(' ')
 
+const spotifyClientId = process.env.SPOTIFY_CLIENT_ID
+const spotifyClientSecret = process.env.SPOTIFY_CLIENT_SECRET
+const spotifyConfigured = Boolean(spotifyClientId && spotifyClientSecret)
+
 export const authOptions: NextAuthOptions = {
-  providers: [
-    SpotifyProvider({
-      clientId: process.env.SPOTIFY_CLIENT_ID || '',
-      clientSecret: process.env.SPOTIFY_CLIENT_SECRET || '',
-      authorization: {
-        params: { scope: scopes },
-      },
-    }),
-  ],
+  providers: spotifyConfigured
+    ? [
+        SpotifyProvider({
+          clientId: spotifyClientId!,
+          clientSecret: spotifyClientSecret!,
+          authorization: {
+            params: { scope: scopes },
+          },
+        }),
+      ]
+    : [],
   callbacks: {
     async jwt({ token, account }) {
       if (account) {
         token.accessToken = account.access_token
         token.refreshToken = account.refresh_token
         token.expiresAt = account.expires_at
+        token.error = undefined
       }
 
       // Return previous token if the access token has not expired yet
-      if (Date.now() < (token.expiresAt as number) * 1000) {
+      if (token.expiresAt && Date.now() < token.expiresAt * 1000) {
+        return token
+      }
+
+      if (!token.refreshToken || !spotifyConfigured) {
         return token
       }
 
@@ -53,15 +65,19 @@ export const authOptions: NextAuthOptions = {
   secret: process.env.NEXTAUTH_SECRET,
 }
 
-async function refreshAccessToken(token: any) {
+async function refreshAccessToken(token: JWT): Promise<JWT> {
   try {
+    if (!spotifyConfigured || !token.refreshToken) {
+      return token
+    }
+
     const url = 'https://accounts.spotify.com/api/token'
     const response = await fetch(url, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/x-www-form-urlencoded',
         Authorization: `Basic ${Buffer.from(
-          `${process.env.SPOTIFY_CLIENT_ID}:${process.env.SPOTIFY_CLIENT_SECRET}`
+          `${spotifyClientId}:${spotifyClientSecret}`
         ).toString('base64')}`,
       },
       body: new URLSearchParams({

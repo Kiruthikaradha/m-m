@@ -1,5 +1,12 @@
 import { create } from 'zustand'
 import { persist } from 'zustand/middleware'
+import {
+  buildBehaviorDistribution,
+  buildFaceDistribution,
+  combineMoodSignals,
+  type BehaviorSignals,
+  type MoodDistribution,
+} from '@/lib/hybrid-mood'
 
 export type Emotion = 'happy' | 'sad' | 'angry' | 'neutral' | 'surprise'
 export type Mood = 'energetic' | 'sad' | 'relax' | 'mixed' | 'happy'
@@ -35,7 +42,10 @@ interface AppState {
   detectedEmotion: Emotion | null
   currentMood: Mood | null
   emotionConfidence: number
+  moodDistribution: MoodDistribution
+  moodUncertain: boolean
   setEmotion: (emotion: Emotion, confidence: number) => void
+  registerMoodHint: (mood: Mood) => void
 
   // Language
   selectedLanguage: Language | null
@@ -58,6 +68,8 @@ interface AppState {
   addToRecentlyPlayed: (song: Song) => void
   playNext: () => void
   playPrevious: () => void
+  behaviorSignals: BehaviorSignals
+  registerBehaviorSignal: (signal: 'play' | 'skip' | 'favorite' | 'search') => void
 
   // App state
   currentStep: 'splash' | 'auth' | 'camera' | 'emotion' | 'language' | 'dashboard' | 'settings'
@@ -108,8 +120,35 @@ export const useAppStore = create<AppState>()(
       detectedEmotion: null,
       currentMood: null,
       emotionConfidence: 0,
+      moodDistribution: { energetic: 0, sad: 0, relax: 0, mixed: 1, happy: 0 },
+      moodUncertain: true,
       setEmotion: (emotion, confidence) =>
-        set({ detectedEmotion: emotion, currentMood: emotionToMood[emotion], emotionConfidence: confidence }),
+        set((state) => {
+          const faceDistribution = buildFaceDistribution(emotion, Math.min(1, confidence / 100))
+          const behaviorDistribution = buildBehaviorDistribution(state.behaviorSignals)
+          const hybrid = combineMoodSignals(
+            faceDistribution,
+            behaviorDistribution,
+            state.behaviorSignals.plays + state.behaviorSignals.searches
+          )
+          return {
+            detectedEmotion: emotion,
+            currentMood: hybrid.dominantMood,
+            emotionConfidence: confidence,
+            moodDistribution: hybrid.distribution,
+            moodUncertain: hybrid.uncertain,
+          }
+        }),
+      registerMoodHint: (mood) =>
+        set((state) => {
+          const recentMoodHints = [...state.behaviorSignals.recentMoodHints, mood].slice(-20)
+          return {
+            behaviorSignals: {
+              ...state.behaviorSignals,
+              recentMoodHints,
+            },
+          }
+        }),
 
       // Language
       selectedLanguage: null,
@@ -123,9 +162,44 @@ export const useAppStore = create<AppState>()(
       progress: 0,
       favorites: [],
       recentlyPlayed: [],
+      behaviorSignals: {
+        plays: 0,
+        skips: 0,
+        favoritesAdded: 0,
+        searches: 0,
+        recentMoodHints: [],
+      },
+      registerBehaviorSignal: (signal) =>
+        set((state) => {
+          const nextSignals = { ...state.behaviorSignals }
+          if (signal === 'play') nextSignals.plays += 1
+          if (signal === 'skip') nextSignals.skips += 1
+          if (signal === 'favorite') nextSignals.favoritesAdded += 1
+          if (signal === 'search') nextSignals.searches += 1
+
+          const fallbackEmotion = state.detectedEmotion || 'neutral'
+          const faceDistribution = buildFaceDistribution(
+            fallbackEmotion,
+            Math.max(0.35, Math.min(1, state.emotionConfidence / 100 || 0.35))
+          )
+          const behaviorDistribution = buildBehaviorDistribution(nextSignals)
+          const hybrid = combineMoodSignals(
+            faceDistribution,
+            behaviorDistribution,
+            nextSignals.plays + nextSignals.searches
+          )
+
+          return {
+            behaviorSignals: nextSignals,
+            currentMood: hybrid.dominantMood,
+            moodDistribution: hybrid.distribution,
+            moodUncertain: hybrid.uncertain,
+          }
+        }),
       setCurrentSong: (song) => {
         if (song) {
           get().addToRecentlyPlayed(song)
+          get().registerBehaviorSignal('play')
         }
         set({ currentSong: song, isPlaying: !!song, progress: 0 })
       },
@@ -149,6 +223,7 @@ export const useAppStore = create<AppState>()(
         if (!currentSong || playlist.length === 0) return
         const currentIndex = playlist.findIndex((s) => s.id === currentSong.id)
         const nextIndex = (currentIndex + 1) % playlist.length
+        get().registerBehaviorSignal('skip')
         get().setCurrentSong(playlist[nextIndex])
       },
       playPrevious: () => {
@@ -156,6 +231,7 @@ export const useAppStore = create<AppState>()(
         if (!currentSong || playlist.length === 0) return
         const currentIndex = playlist.findIndex((s) => s.id === currentSong.id)
         const prevIndex = currentIndex === 0 ? playlist.length - 1 : currentIndex - 1
+        get().registerBehaviorSignal('skip')
         get().setCurrentSong(playlist[prevIndex])
       },
 
@@ -175,6 +251,9 @@ export const useAppStore = create<AppState>()(
         recentlyPlayed: state.recentlyPlayed,
         hasCompletedOnboarding: state.hasCompletedOnboarding,
         volume: state.volume,
+        behaviorSignals: state.behaviorSignals,
+        moodDistribution: state.moodDistribution,
+        moodUncertain: state.moodUncertain,
       }),
     }
   )

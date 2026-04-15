@@ -35,7 +35,7 @@ const moodNames: Record<Mood, string> = {
 }
 
 export function EmotionResult({ onComplete }: EmotionResultProps) {
-  const { detectedEmotion, currentMood, emotionConfidence } = useAppStore()
+  const { detectedEmotion, currentMood, emotionConfidence, moodUncertain } = useAppStore()
 
   if (!detectedEmotion || !currentMood) {
     return null
@@ -64,12 +64,12 @@ export function EmotionResult({ onComplete }: EmotionResultProps) {
             className="absolute rounded-full"
             style={{
               background: `linear-gradient(135deg, ${colors.from}, ${colors.to})`,
-              width: Math.random() * 8 + 4,
-              height: Math.random() * 8 + 4,
+              width: 4 + (i % 5) * 2,
+              height: 4 + (i % 5) * 2,
             }}
             initial={{
-              x: Math.random() * (typeof window !== 'undefined' ? window.innerWidth : 1000),
-              y: Math.random() * (typeof window !== 'undefined' ? window.innerHeight : 1000),
+              x: `${(i * 19) % 100}%`,
+              y: `${(i * 31) % 100}%`,
               opacity: 0.3,
             }}
             animate={{
@@ -78,9 +78,9 @@ export function EmotionResult({ onComplete }: EmotionResultProps) {
               opacity: [0.3, 0.6, 0.3],
             }}
             transition={{
-              duration: 6 + Math.random() * 4,
+              duration: 6 + (i % 5),
               repeat: Infinity,
-              delay: Math.random() * 2,
+              delay: (i % 6) * 0.25,
             }}
           />
         ))}
@@ -139,6 +139,11 @@ export function EmotionResult({ onComplete }: EmotionResultProps) {
             {moodNames[currentMood]}
           </h1>
           <p className="mt-1 text-sm text-muted-foreground">{emotionConfidence}% confidence</p>
+          {moodUncertain && (
+            <p className="mt-1 text-xs text-amber-500">
+              Signal is still stabilizing. Music will adapt as you interact.
+            </p>
+          )}
         </motion.div>
 
         {/* Description */}

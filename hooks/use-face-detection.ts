@@ -7,6 +7,10 @@ import type { Emotion } from '@/lib/store'
 interface FaceDetectionResult {
   emotion: Emotion
   confidence: number
+  margin: number
+  stable: boolean
+  uncertain: boolean
+  quality: number
   box: {
     x: number
     y: number
@@ -19,6 +23,7 @@ interface UseFaceDetectionOptions {
   onEmotionDetected?: (result: FaceDetectionResult) => void
   confidenceThreshold?: number
   consecutiveFramesRequired?: number
+  marginThreshold?: number
 }
 
 export function useFaceDetection(options: UseFaceDetectionOptions = {}) {
@@ -26,6 +31,7 @@ export function useFaceDetection(options: UseFaceDetectionOptions = {}) {
     onEmotionDetected,
     confidenceThreshold = 0.8,
     consecutiveFramesRequired = 2,
+    marginThreshold = 0.12,
   } = options
 
   const [isModelLoaded, setIsModelLoaded] = useState(false)
@@ -38,6 +44,13 @@ export function useFaceDetection(options: UseFaceDetectionOptions = {}) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null)
   const detectionInterval = useRef<NodeJS.Timeout | null>(null)
   const consecutiveDetections = useRef<{ emotion: Emotion; count: number }>({ emotion: 'neutral', count: 0 })
+  const smoothScoresRef = useRef<Record<Emotion, number>>({
+    happy: 0,
+    sad: 0,
+    angry: 0,
+    neutral: 1,
+    surprise: 0,
+  })
 
   // Load face-api.js models
   useEffect(() => {
@@ -64,24 +77,47 @@ export function useFaceDetection(options: UseFaceDetectionOptions = {}) {
 
   // Map face-api expressions to our emotion types
   const mapExpressionToEmotion = useCallback(
-    (expressions: faceapi.FaceExpressions): { emotion: Emotion; confidence: number } => {
-      const sorted = Object.entries(expressions).sort(([, a], [, b]) => b - a)
-      const [expression, confidence] = sorted[0]
-
-      // Map face-api expressions to our emotions
+    (expressions: faceapi.FaceExpressions): { emotion: Emotion; confidence: number; margin: number } => {
       const expressionMap: Record<string, Emotion> = {
         happy: 'happy',
         sad: 'sad',
         angry: 'angry',
-        fearful: 'sad', // Map fearful to sad
-        disgusted: 'angry', // Map disgusted to angry
+        fearful: 'sad',
+        disgusted: 'angry',
         surprised: 'surprise',
         neutral: 'neutral',
       }
 
+      const aggregated: Record<Emotion, number> = {
+        happy: 0,
+        sad: 0,
+        angry: 0,
+        neutral: 0,
+        surprise: 0,
+      }
+
+      for (const [expression, score] of Object.entries(expressions)) {
+        const mappedEmotion = expressionMap[expression]
+        if (mappedEmotion) {
+          aggregated[mappedEmotion] += score as number
+        }
+      }
+
+      const alpha = 0.35
+      const nextScores: Record<Emotion, number> = { ...smoothScoresRef.current }
+      ;(Object.keys(aggregated) as Emotion[]).forEach((emotion) => {
+        nextScores[emotion] = alpha * aggregated[emotion] + (1 - alpha) * smoothScoresRef.current[emotion]
+      })
+      smoothScoresRef.current = nextScores
+
+      const sorted = Object.entries(nextScores).sort(([, a], [, b]) => b - a)
+      const [topExpression, topScore] = sorted[0]
+      const secondScore = sorted[1]?.[1] || 0
+
       return {
-        emotion: expressionMap[expression] || 'neutral',
-        confidence: confidence as number,
+        emotion: (topExpression as Emotion) || 'neutral',
+        confidence: topScore as number,
+        margin: (topScore as number) - (secondScore as number),
       }
     },
     []
@@ -106,22 +142,37 @@ export function useFaceDetection(options: UseFaceDetectionOptions = {}) {
 
         try {
           const detections = await faceapi
-            .detectSingleFace(videoRef.current, new faceapi.TinyFaceDetectorOptions())
+            .detectSingleFace(
+              videoRef.current,
+              new faceapi.TinyFaceDetectorOptions({ inputSize: 320, scoreThreshold: 0.55 })
+            )
             .withFaceLandmarks()
             .withFaceExpressions()
 
           if (detections) {
             setFaceDetected(true)
-            const { emotion, confidence } = mapExpressionToEmotion(detections.expressions)
+            const { emotion, confidence, margin } = mapExpressionToEmotion(detections.expressions)
+            const box = detections.detection.box
+            const faceArea = box.width * box.height
+            const frameArea = videoRef.current.videoWidth * videoRef.current.videoHeight
+            const quality = frameArea > 0 ? Math.min(1, faceArea / (frameArea * 0.23)) : 0
+            const confidenceGate = confidence >= confidenceThreshold
+            const marginGate = margin >= marginThreshold
+            const qualityGate = quality >= 0.25
+            const isStableFrame = confidenceGate && marginGate && qualityGate
 
             const result: FaceDetectionResult = {
               emotion,
               confidence,
+              margin,
+              stable: isStableFrame,
+              uncertain: !isStableFrame,
+              quality,
               box: {
-                x: detections.detection.box.x,
-                y: detections.detection.box.y,
-                width: detections.detection.box.width,
-                height: detections.detection.box.height,
+                x: box.x,
+                y: box.y,
+                width: box.width,
+                height: box.height,
               },
             }
 
@@ -156,8 +207,7 @@ export function useFaceDetection(options: UseFaceDetectionOptions = {}) {
               }
             }
 
-            // Check for consecutive detections with high confidence
-            if (confidence >= confidenceThreshold) {
+            if (isStableFrame) {
               if (consecutiveDetections.current.emotion === emotion) {
                 consecutiveDetections.current.count++
               } else {
@@ -168,6 +218,8 @@ export function useFaceDetection(options: UseFaceDetectionOptions = {}) {
                 onEmotionDetected?.(result)
                 consecutiveDetections.current = { emotion: 'neutral', count: 0 }
               }
+            } else {
+              consecutiveDetections.current = { emotion: 'neutral', count: 0 }
             }
           } else {
             setFaceDetected(false)
@@ -190,7 +242,14 @@ export function useFaceDetection(options: UseFaceDetectionOptions = {}) {
       // Run detection every 100ms
       detectionInterval.current = setInterval(detectFace, 100)
     },
-    [isModelLoaded, mapExpressionToEmotion, onEmotionDetected, confidenceThreshold, consecutiveFramesRequired]
+    [
+      isModelLoaded,
+      mapExpressionToEmotion,
+      onEmotionDetected,
+      confidenceThreshold,
+      consecutiveFramesRequired,
+      marginThreshold,
+    ]
   )
 
   // Stop detection
@@ -203,6 +262,13 @@ export function useFaceDetection(options: UseFaceDetectionOptions = {}) {
     setCurrentDetection(null)
     setFaceDetected(false)
     consecutiveDetections.current = { emotion: 'neutral', count: 0 }
+    smoothScoresRef.current = {
+      happy: 0,
+      sad: 0,
+      angry: 0,
+      neutral: 1,
+      surprise: 0,
+    }
   }, [])
 
   // Cleanup on unmount

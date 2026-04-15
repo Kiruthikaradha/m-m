@@ -36,37 +36,35 @@ export function CameraScreen({ onComplete }: CameraScreenProps) {
   const [stream, setStream] = useState<MediaStream | null>(null)
   const [isCapturing, setIsCapturing] = useState(false)
   const [detectionProgress, setDetectionProgress] = useState(0)
+  const stopDetectionRef = useRef<() => void>(() => {})
 
-  const { setEmotion } = useAppStore()
+  const { setEmotion, registerMoodHint } = useAppStore()
 
   const handleEmotionDetected = useCallback(
-    (result: { emotion: Emotion; confidence: number }) => {
-      if (isCapturing) return // Prevent multiple captures
+    (result: { emotion: Emotion; confidence: number; stable: boolean }) => {
+      if (isCapturing) return
+
+      if (!result.stable) return
 
       setIsCapturing(true)
-      
-      // Flash effect and capture
       setTimeout(() => {
         setEmotion(result.emotion, Math.round(result.confidence * 100))
-        
-        // Stop camera
+        registerMoodHint(result.emotion === 'neutral' ? 'mixed' : result.emotion === 'surprise' ? 'happy' : result.emotion === 'angry' ? 'energetic' : result.emotion)
         if (stream) {
           stream.getTracks().forEach((track) => track.stop())
         }
-        stopDetection()
-        
+        stopDetectionRef.current()
         toast.success(`Detected: ${result.emotion} (${Math.round(result.confidence * 100)}% confidence)`)
         setIsCapturing(false)
         onComplete()
       }, 500)
     },
-    [isCapturing, setEmotion, stream, onComplete]
+    [isCapturing, onComplete, registerMoodHint, setEmotion, stream]
   )
 
   const {
     isModelLoaded,
     isDetecting,
-    error: detectionError,
     currentDetection,
     faceDetected,
     startDetection,
@@ -74,14 +72,19 @@ export function CameraScreen({ onComplete }: CameraScreenProps) {
   } = useFaceDetection({
     onEmotionDetected: handleEmotionDetected,
     confidenceThreshold: 0.75,
-    consecutiveFramesRequired: 3,
+    consecutiveFramesRequired: 4,
+    marginThreshold: 0.14,
   })
+
+  useEffect(() => {
+    stopDetectionRef.current = stopDetection
+  }, [stopDetection])
 
   // Update progress based on detection
   useEffect(() => {
     if (faceDetected && currentDetection) {
       const progress = Math.min(currentDetection.confidence * 100, 100)
-      setDetectionProgress(progress)
+      setDetectionProgress(currentDetection.stable ? progress : progress * 0.55)
     } else {
       setDetectionProgress(0)
     }
@@ -142,7 +145,7 @@ export function CameraScreen({ onComplete }: CameraScreenProps) {
   }, [stream, stopDetection])
 
   const manualCapture = useCallback(() => {
-    if (currentDetection && !isCapturing) {
+    if (currentDetection && !isCapturing && currentDetection.stable) {
       handleEmotionDetected(currentDetection)
     }
   }, [currentDetection, isCapturing, handleEmotionDetected])
@@ -363,7 +366,9 @@ export function CameraScreen({ onComplete }: CameraScreenProps) {
             </p>
             <p className="text-sm text-muted-foreground">
               {faceDetected && currentDetection
-                ? `${Math.round(currentDetection.confidence * 100)}% confidence`
+                ? currentDetection.stable
+                  ? `${Math.round(currentDetection.confidence * 100)}% confidence`
+                  : 'Low confidence, hold still...'
                 : 'Look at the camera'}
             </p>
           </div>
@@ -397,7 +402,7 @@ export function CameraScreen({ onComplete }: CameraScreenProps) {
           </div>
 
           {/* Pulse effect when face detected */}
-          {faceDetected && (
+          {faceDetected && currentDetection?.stable && (
             <motion.div
               animate={{ scale: [1, 1.3, 1], opacity: [0.3, 0, 0.3] }}
               transition={{ duration: 2, repeat: Infinity }}
@@ -407,8 +412,10 @@ export function CameraScreen({ onComplete }: CameraScreenProps) {
         </motion.button>
 
         <p className="text-sm text-muted-foreground">
-          {faceDetected
-            ? 'Auto-capturing when emotion is clear, or tap to capture now'
+          {faceDetected && currentDetection?.stable
+            ? 'Stable mood detected. Auto-capturing, or tap to capture now'
+            : faceDetected
+            ? 'Analyzing face. Keep your head centered and steady'
             : 'Position your face in the camera frame'}
         </p>
       </motion.div>

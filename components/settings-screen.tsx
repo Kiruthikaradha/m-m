@@ -4,7 +4,6 @@ import { motion } from 'framer-motion'
 import {
   ArrowLeft,
   User,
-  Globe,
   Music,
   Moon,
   Bell,
@@ -14,6 +13,7 @@ import {
 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Switch } from '@/components/ui/switch'
+import { signOut } from 'next-auth/react'
 import { useAppStore, type Language } from '@/lib/store'
 import { languageNames, languageIcons } from '@/lib/songs'
 
@@ -25,8 +25,9 @@ interface SettingsScreenProps {
 export function SettingsScreen({ onClose, onRescan }: SettingsScreenProps) {
   const { user, selectedLanguage, setLanguage, currentMood, logout } = useAppStore()
 
-  const handleLogout = () => {
+  const handleLogout = async () => {
     logout()
+    await signOut({ redirect: false })
   }
 
   const languages: Language[] = ['tamil', 'malayalam', 'kannada', 'hindi']

@@ -46,7 +46,7 @@ export function SpotifyMusicPlayer() {
     setVolume,
   } = useSpotifyPlayer()
 
-  const { favorites, toggleFavorite } = useAppStore()
+  const { favorites, toggleFavorite, registerBehaviorSignal } = useAppStore()
 
   const [isExpanded, setIsExpanded] = useState(false)
   const [isMuted, setIsMuted] = useState(false)
@@ -251,7 +251,10 @@ export function SpotifyMusicPlayer() {
               {/* Volume & actions */}
               <div className="flex items-center justify-between">
                 <button
-                  onClick={() => toggleFavorite(currentTrack.id)}
+                  onClick={() => {
+                    toggleFavorite(currentTrack.id)
+                    registerBehaviorSignal('favorite')
+                  }}
                   className="rounded-full p-2 transition-colors hover:bg-secondary/50"
                 >
                   <Heart
@@ -314,7 +317,10 @@ export function SpotifyMusicPlayer() {
               {/* Controls */}
               <div className="flex items-center gap-2">
                 <button
-                  onClick={() => toggleFavorite(currentTrack.id)}
+                  onClick={() => {
+                    toggleFavorite(currentTrack.id)
+                    registerBehaviorSignal('favorite')
+                  }}
                   className="rounded-full p-2 transition-colors hover:bg-secondary/50"
                 >
                   <Heart
